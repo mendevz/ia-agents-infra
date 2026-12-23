@@ -1,0 +1,20 @@
+# Terraform: state and plans contain server data; .terraform/ is a download cache
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+.terraform/
+
+# Ansible: inventories hold the server IP, vault files hold secrets
+ansible/inventory*
+*vault*
+*.retry
+
+# Local secrets and settings
+.env
+.env.*
+*.pem
+.claude/settings.local.json
+
+# Do NOT ignore .terraform.lock.hcl: it pins provider versions and must be committed
