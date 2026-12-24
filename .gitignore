@@ -1,3 +1,5 @@
+.vscode
+
 # Terraform: state and plans contain server data; .terraform/ is a download cache
 *.tfstate
 *.tfstate.*
