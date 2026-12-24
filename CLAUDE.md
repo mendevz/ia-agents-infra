@@ -6,9 +6,13 @@ Servidor base para un curso de desarrollo con agentes IA. Terraform lo crea en H
 
 | Va en este repo | No va en este repo |
 |---|---|
-| Servidor, firewall y llave SSH (Terraform) | Paperclip y su PostgreSQL |
-| Docker y Dokploy (Ansible) | .NET SDK |
-| Documentación y runbooks de lo anterior | Todo lo que se enseñe en el curso |
+| Servidor, firewall y llave SSH (Terraform) | Claves de proveedores de IA, GitHub y credenciales personales |
+| Docker y Dokploy (Ansible) | Tareas con agentes y todo lo que se enseñe en el curso |
+| Paperclip y su PostgreSQL, desplegados desde Dokploy (Ansible) | El proyecto del curso |
+| Backup diario de la base y del home de Paperclip (Ansible) | El .NET SDK: lo instala el curso en la lección 7.1 |
+| Documentación y runbooks de lo anterior | |
+
+El estado final que se busca es el del prompt de la lección 1.1 del curso, que se usa como especificación y lista de comprobaciones.
 
 ## Seguridad (este repo es PÚBLICO)
 
@@ -16,6 +20,7 @@ Servidor base para un curso de desarrollo con agentes IA. Terraform lo crea en H
 - El token de Hetzner vive solo en la variable de entorno `HCLOUD_TOKEN`. No pedirlo ni imprimirlo.
 - No leer `~/.ssh`. Terraform solo necesita la ruta de la llave pública.
 - Los secretos de Ansible se pasan al ejecutar, nunca se guardan en el repo.
+- Los secretos de Paperclip se generan en el servidor y viven en `/root/course-secrets` (carpeta 700, archivos 600). Nunca van al repo ni al chat.
 - Puertos abiertos: 22/tcp, 80/tcp, 443/tcp, 443/udp e ICMP. Al puerto 3000 de Dokploy se entra por túnel SSH.
 
 ## Idioma

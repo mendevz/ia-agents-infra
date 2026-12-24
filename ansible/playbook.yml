@@ -465,3 +465,43 @@
         (public_state.stdout | from_json).deploymentMode != 'authenticated' or
         (public_state.stdout | from_json).deploymentExposure != 'public' or
         (public_state.stdout | from_json).bootstrapStatus != 'ready'
+
+- name: Back up Paperclip
+  hosts: all
+  vars:
+    backup_script: /usr/local/sbin/paperclip-backup.sh
+
+  tasks:
+    - name: Create the backup folder, readable only by root
+      ansible.builtin.file:
+        path: /var/backups/paperclip
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Install the backup script
+      ansible.builtin.copy:
+        src: paperclip-backup.sh
+        dest: "{{ backup_script }}"
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Run the backup every day at 03:30
+      ansible.builtin.cron:
+        name: Paperclip backup
+        minute: "30"
+        hour: "3"
+        job: "{{ backup_script }} backup 2>&1 | logger -t paperclip-backup"
+
+    - name: Take a first backup when there is none yet
+      ansible.builtin.command: "{{ backup_script }} backup"
+      args:
+        creates: /var/backups/paperclip/db-*.dump
+
+    # Restores the newest dump into a scratch database and compares it with the real one.
+    - name: Prove the latest dump restores
+      ansible.builtin.command: "{{ backup_script }} restore-test"
+      register: restore_test
+      changed_when: false
