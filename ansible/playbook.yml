@@ -53,3 +53,40 @@
         name: docker
         enabled: true
         state: started
+
+- name: Install Dokploy on the ia-agents server
+  hosts: all
+  vars:
+    dokploy_version: "v0.31.13"
+    # SHA-256 of the install.sh published with that release; update both together.
+    dokploy_installer_sha256: "2e15709f7d8098e75f32a529f92de04351f0422b3235560e5cc7a323ac147aad"
+
+  tasks:
+    # The installer runs "docker swarm leave --force", so never run it twice.
+    - name: Check whether Dokploy is already installed
+      ansible.builtin.command: docker service inspect dokploy
+      register: dokploy_service
+      changed_when: false
+      failed_when: false
+
+    - name: Download the installer of the pinned Dokploy release
+      ansible.builtin.get_url:
+        url: "https://github.com/Dokploy/dokploy/releases/download/{{ dokploy_version }}/install.sh"
+        dest: /root/dokploy-install.sh
+        checksum: "sha256:{{ dokploy_installer_sha256 }}"
+        mode: "0700"
+      when: dokploy_service.rc != 0
+
+    # Hetzner gives the server only a public IP, so Swarm advertises that one.
+    - name: Run the Dokploy installer
+      ansible.builtin.command: bash /root/dokploy-install.sh
+      environment:
+        ADVERTISE_ADDR: "{{ ansible_facts['default_ipv4']['address'] }}"
+      when: dokploy_service.rc != 0
+
+    # Port 3000 is closed by the Hetzner firewall; only the server itself can reach it.
+    - name: Wait until the Dokploy panel listens on port 3000
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 3000
+        timeout: 180
