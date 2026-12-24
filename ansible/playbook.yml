@@ -102,7 +102,7 @@
     panel_api: http://127.0.0.1:3000/api
 
   tasks:
-    # shortcut: 999 is the postgres user of the Debian-based image; confirm when Postgres is pinned.
+    # 1000 is the "node" user of the Paperclip image; 70 is "postgres" in postgres:17-alpine.
     - name: Create the Paperclip directories with the owners the images expect
       ansible.builtin.file:
         path: "{{ item.path }}"
@@ -113,7 +113,7 @@
       loop:
         - { path: /opt/paperclip, owner: 0, mode: "0755" }
         - { path: /opt/paperclip/home, owner: 1000, mode: "0755" }
-        - { path: /opt/paperclip/db, owner: 999, mode: "0700" }
+        - { path: /opt/paperclip/db, owner: 70, mode: "0700" }
 
     - name: Create the folder for generated secrets
       ansible.builtin.file:
@@ -186,3 +186,170 @@
   handlers:
     - name: Restart Traefik
       ansible.builtin.command: docker restart dokploy-traefik
+
+# shortcut: this play only creates Paperclip when it does not exist yet, so a re-run
+# never undoes a later stage (public exposure); changes to the compose are made in Dokploy.
+- name: Deploy Paperclip through Dokploy
+  hosts: all
+  vars:
+    dokploy_api_key: "{{ lookup('env', 'DOKPLOY_API_KEY') }}"
+    dokploy_headers:
+      x-api-key: "{{ dokploy_api_key }}"
+    panel_api: http://127.0.0.1:3000/api
+    project_name: ai-learning-course
+    compose_name: paperclip
+    secrets_file: /root/course-secrets/paperclip.env
+
+  tasks:
+    - name: Say why Paperclip is skipped
+      ansible.builtin.debug:
+        msg: Paperclip skipped. Export DOKPLOY_API_KEY to deploy it.
+      when: dokploy_api_key | length == 0
+
+    - name: Stop this play when there is no API key
+      ansible.builtin.meta: end_play
+      when: dokploy_api_key | length == 0
+
+    - name: Generate the Paperclip secrets once
+      ansible.builtin.shell: |
+        umask 077
+        for name in POSTGRES_PASSWORD BETTER_AUTH_SECRET PAPERCLIP_AGENT_JWT_SECRET PAPERCLIP_TOOL_ACTION_SIGNING_SECRET; do
+          echo "$name=$(openssl rand -hex 32)"
+        done > {{ secrets_file }}
+      args:
+        creates: "{{ secrets_file }}"
+        executable: /bin/bash
+      no_log: true
+
+    - name: Keep the secrets file readable only by root
+      ansible.builtin.file:
+        path: "{{ secrets_file }}"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Read the secrets to fill the Dokploy environment
+      ansible.builtin.slurp:
+        src: "{{ secrets_file }}"
+      register: paperclip_secrets
+      no_log: true
+
+    - name: List the Dokploy projects
+      ansible.builtin.uri:
+        url: "{{ panel_api }}/project.all"
+        headers: "{{ dokploy_headers }}"
+        return_content: true
+      register: projects
+      changed_when: false
+      no_log: true
+
+    - name: Pick the project and the Paperclip compose out of the list
+      ansible.builtin.set_fact:
+        project: "{{ projects.json | selectattr('name', 'equalto', project_name) | first | default({}) }}"
+      no_log: true
+
+    # Without this check a changed response shape would create a duplicate compose on every run.
+    - name: Refuse to continue if the list does not show composes
+      ansible.builtin.assert:
+        that: project.environments[0].compose is defined
+        fail_msg: Dokploy's project list has no compose data; not creating anything.
+      when: project | length > 0
+
+    - name: Create the project
+      ansible.builtin.uri:
+        url: "{{ panel_api }}/project.create"
+        method: POST
+        headers: "{{ dokploy_headers }}"
+        body_format: json
+        body:
+          name: "{{ project_name }}"
+          description: Course infrastructure
+        return_content: true
+      register: new_project
+      when: project | length == 0
+      no_log: true
+
+    - name: Remember the environment and the existing compose, if any
+      ansible.builtin.set_fact:
+        environment_id: "{{ project.environments[0].environmentId if project | length > 0 else new_project.json.environment.environmentId }}"
+        existing_compose: "{{ (project.environments[0].compose | selectattr('name', 'equalto', compose_name) | list) if project | length > 0 else [] }}"
+      no_log: true
+
+    - name: Create the compose with the Paperclip file
+      ansible.builtin.uri:
+        url: "{{ panel_api }}/compose.create"
+        method: POST
+        headers: "{{ dokploy_headers }}"
+        body_format: json
+        body:
+          name: "{{ compose_name }}"
+          environmentId: "{{ environment_id }}"
+          composeType: docker-compose
+          sourceType: raw
+          appName: "{{ compose_name }}"
+          composeFile: "{{ lookup('ansible.builtin.file', 'paperclip-compose.yml') }}"
+        return_content: true
+      register: new_compose
+      when: existing_compose | length == 0
+      no_log: true
+
+    - name: Remember the compose id
+      ansible.builtin.set_fact:
+        compose_id: "{{ existing_compose[0].composeId if existing_compose | length > 0 else new_compose.json.composeId }}"
+
+    - name: Save the secrets as the compose environment
+      ansible.builtin.uri:
+        url: "{{ panel_api }}/compose.saveEnvironment"
+        method: POST
+        headers: "{{ dokploy_headers }}"
+        body_format: json
+        body:
+          composeId: "{{ compose_id }}"
+          env: "{{ paperclip_secrets.content | b64decode }}"
+      when: existing_compose | length == 0
+      no_log: true
+
+    - name: Deploy the compose
+      ansible.builtin.uri:
+        url: "{{ panel_api }}/compose.deploy"
+        method: POST
+        headers: "{{ dokploy_headers }}"
+        body_format: json
+        body:
+          composeId: "{{ compose_id }}"
+          title: Paperclip bootstrap
+      when: existing_compose | length == 0
+      no_log: true
+
+    - name: Read the compose to learn the app name Dokploy gave it
+      ansible.builtin.uri:
+        url: "{{ panel_api }}/compose.one?composeId={{ compose_id }}"
+        headers: "{{ dokploy_headers }}"
+        return_content: true
+      register: compose_info
+      changed_when: false
+      no_log: true
+
+    - name: Wait until the Paperclip container is healthy
+      ansible.builtin.shell: |
+        id=$(docker ps -q --filter label=com.docker.compose.project={{ compose_info.json.appName }} --filter label=com.docker.compose.service=paperclip)
+        [ -n "$id" ] && docker inspect --format '{% raw %}{{.State.Health.Status}}{% endraw %}' "$id"
+      args:
+        executable: /bin/bash
+      register: paperclip_health
+      until: paperclip_health.stdout == 'healthy'
+      # The image is about 5 GB compressed, so the first pull alone can take over 5 minutes.
+      retries: 90
+      delay: 10
+      changed_when: false
+
+    - name: Check Paperclip's health endpoint on the loopback port
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3100/api/health
+        return_content: true
+      register: paperclip_api
+      when: existing_compose | length == 0
+      failed_when: >-
+        paperclip_api.json.status != 'ok' or
+        paperclip_api.json.deploymentMode != 'authenticated' or
+        paperclip_api.json.deploymentExposure != 'private'
