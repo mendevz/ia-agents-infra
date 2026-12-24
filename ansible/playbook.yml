@@ -187,8 +187,8 @@
     - name: Restart Traefik
       ansible.builtin.command: docker restart dokploy-traefik
 
-# shortcut: this play only creates Paperclip when it does not exist yet, so a re-run
-# never undoes a later stage (public exposure); changes to the compose are made in Dokploy.
+# Without paperclip_domain this play only creates Paperclip (bootstrap stage) and never touches
+# an existing one. With paperclip_domain it moves an existing, already claimed Paperclip to public.
 - name: Deploy Paperclip through Dokploy
   hosts: all
   vars:
@@ -199,6 +199,8 @@
     project_name: ai-learning-course
     compose_name: paperclip
     secrets_file: /root/course-secrets/paperclip.env
+    paperclip_domain: ""
+    paperclip_compose: "{{ lookup('ansible.builtin.template', 'paperclip-compose.yml.j2') }}"
 
   tasks:
     - name: Say why Paperclip is skipped
@@ -275,6 +277,12 @@
         existing_compose: "{{ (project.environments[0].compose | selectattr('name', 'equalto', compose_name) | list) if project | length > 0 else [] }}"
       no_log: true
 
+    # A public Paperclip must be claimed first: browser claim is disabled once it is public.
+    - name: Refuse to publish a Paperclip that does not exist yet
+      ansible.builtin.assert:
+        that: paperclip_domain | length == 0 or existing_compose | length > 0
+        fail_msg: Deploy and claim the private Paperclip first, then pass paperclip_domain.
+
     - name: Create the compose with the Paperclip file
       ansible.builtin.uri:
         url: "{{ panel_api }}/compose.create"
@@ -287,7 +295,7 @@
           composeType: docker-compose
           sourceType: raw
           appName: "{{ compose_name }}"
-          composeFile: "{{ lookup('ansible.builtin.file', 'paperclip-compose.yml') }}"
+          composeFile: "{{ paperclip_compose }}"
         return_content: true
       register: new_compose
       when: existing_compose | length == 0
@@ -321,7 +329,7 @@
       when: existing_compose | length == 0
       no_log: true
 
-    - name: Read the compose to learn the app name Dokploy gave it
+    - name: Read the compose to learn the app name and its current file
       ansible.builtin.uri:
         url: "{{ panel_api }}/compose.one?composeId={{ compose_id }}"
         headers: "{{ dokploy_headers }}"
@@ -329,6 +337,84 @@
       register: compose_info
       changed_when: false
       no_log: true
+
+    - name: Publish Paperclip on its domain
+      when: paperclip_domain | length > 0
+      block:
+        - name: Check the domain points to this server
+          ansible.builtin.command: getent ahostsv4 {{ paperclip_domain }}
+          register: domain_lookup
+          changed_when: false
+          failed_when: ansible_facts['default_ipv4']['address'] not in domain_lookup.stdout
+
+        - name: Ask Paperclip whether the owner already claimed the instance
+          ansible.builtin.shell: |
+            id=$(docker ps -q --filter label=com.docker.compose.project={{ compose_info.json.appName }} --filter label=com.docker.compose.service=paperclip)
+            docker exec "$id" curl -fsS http://127.0.0.1:3100/api/health
+          args:
+            executable: /bin/bash
+          register: claim_check
+          changed_when: false
+          failed_when: (claim_check.stdout | from_json).bootstrapStatus | default('') != 'ready'
+
+        - name: Switch the compose file to the public stage
+          ansible.builtin.uri:
+            url: "{{ panel_api }}/compose.update"
+            method: POST
+            headers: "{{ dokploy_headers }}"
+            body_format: json
+            body:
+              composeId: "{{ compose_id }}"
+              composeFile: "{{ paperclip_compose }}"
+          register: compose_updated
+          when: (compose_info.json.composeFile | trim) != (paperclip_compose | trim)
+          changed_when: true
+          no_log: true
+
+        - name: List the domains of the compose
+          ansible.builtin.uri:
+            url: "{{ panel_api }}/domain.byComposeId?composeId={{ compose_id }}"
+            headers: "{{ dokploy_headers }}"
+            return_content: true
+          register: compose_domains
+          changed_when: false
+          no_log: true
+
+        - name: Attach the domain with a Let's Encrypt certificate
+          ansible.builtin.uri:
+            url: "{{ panel_api }}/domain.create"
+            method: POST
+            headers: "{{ dokploy_headers }}"
+            body_format: json
+            body:
+              composeId: "{{ compose_id }}"
+              domainType: compose
+              serviceName: paperclip
+              host: "{{ paperclip_domain }}"
+              path: /
+              port: 3100
+              https: true
+              certificateType: letsencrypt
+          register: domain_created
+          when: compose_domains.json | selectattr('host', 'equalto', paperclip_domain) | list | length == 0
+          changed_when: true
+          no_log: true
+
+        - name: Redeploy the compose when the file or the domain changed
+          ansible.builtin.uri:
+            url: "{{ panel_api }}/compose.deploy"
+            method: POST
+            headers: "{{ dokploy_headers }}"
+            body_format: json
+            body:
+              composeId: "{{ compose_id }}"
+              title: Paperclip public
+          # uri never reports "changed", so the running instance decides: redeploy until it is public.
+          when: >-
+            compose_updated is changed or domain_created is changed or
+            (claim_check.stdout | from_json).deploymentExposure | default('') != 'public'
+          changed_when: true
+          no_log: true
 
     - name: Wait until the Paperclip container is healthy
       ansible.builtin.shell: |
@@ -348,8 +434,34 @@
         url: http://127.0.0.1:3100/api/health
         return_content: true
       register: paperclip_api
-      when: existing_compose | length == 0
+      when: existing_compose | length == 0 and paperclip_domain | length == 0
       failed_when: >-
         paperclip_api.json.status != 'ok' or
         paperclip_api.json.deploymentMode != 'authenticated' or
         paperclip_api.json.deploymentExposure != 'private'
+
+    # Dokploy redeploys in the background, so the old container can still be "healthy" for a while.
+    - name: Wait until the domain serves Paperclip over HTTPS with a valid certificate
+      ansible.builtin.uri:
+        url: "https://{{ paperclip_domain }}/api/health"
+        return_content: true
+      register: public_health
+      until: public_health.status is defined and public_health.status == 200
+      retries: 30
+      delay: 10
+      changed_when: false
+      when: paperclip_domain | length > 0
+
+    - name: Check the public instance is authenticated, public and claimed
+      ansible.builtin.shell: |
+        id=$(docker ps -q --filter label=com.docker.compose.project={{ compose_info.json.appName }} --filter label=com.docker.compose.service=paperclip)
+        docker exec "$id" curl -fsS http://127.0.0.1:3100/api/health
+      args:
+        executable: /bin/bash
+      register: public_state
+      changed_when: false
+      when: paperclip_domain | length > 0
+      failed_when: >-
+        (public_state.stdout | from_json).deploymentMode != 'authenticated' or
+        (public_state.stdout | from_json).deploymentExposure != 'public' or
+        (public_state.stdout | from_json).bootstrapStatus != 'ready'

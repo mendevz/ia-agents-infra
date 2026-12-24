@@ -1,6 +1,7 @@
 # Deployed by Dokploy. ${...} values come from the compose environment that
 # the playbook fills from /root/course-secrets/paperclip.env on the server.
-# Bootstrap stage: private exposure, reachable only on the server's loopback.
+# Without paperclip_domain: bootstrap stage, private, reachable only on the server's loopback.
+# With paperclip_domain: public stage, routed by Traefik through the domain Dokploy attaches.
 services:
   db:
     image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
@@ -29,13 +30,25 @@ services:
       SERVE_UI: "true"
       PAPERCLIP_HOME: /paperclip
       PAPERCLIP_DEPLOYMENT_MODE: authenticated
-      PAPERCLIP_DEPLOYMENT_EXPOSURE: private
-      PAPERCLIP_PUBLIC_URL: http://localhost:3100
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       PAPERCLIP_AGENT_JWT_SECRET: ${PAPERCLIP_AGENT_JWT_SECRET}
       PAPERCLIP_TOOL_ACTION_SIGNING_SECRET: ${PAPERCLIP_TOOL_ACTION_SIGNING_SECRET}
+{% if paperclip_domain | length > 0 %}
+      PAPERCLIP_DEPLOYMENT_EXPOSURE: public
+      PAPERCLIP_PUBLIC_URL: https://{{ paperclip_domain }}
+      PAPERCLIP_ALLOWED_HOSTNAMES: {{ paperclip_domain }}
+      # Traefik is the only proxy in front, and it reaches Paperclip from a private Docker range.
+      TRUST_PROXY: "10.0.0.0/8,172.16.0.0/12"
+      PAPERCLIP_AUTH_DISABLE_SIGN_UP: "true"
+      # Lets the Claude and ChatGPT subscription login be offered; it also lets Paperclip
+      # supervise local processes inside this container.
+      PAPERCLIP_TRUSTED_MCP_RUNTIME_HOST: paperclip
+{% else %}
+      PAPERCLIP_DEPLOYMENT_EXPOSURE: private
+      PAPERCLIP_PUBLIC_URL: http://localhost:3100
     ports:
       - "127.0.0.1:3100:3100"
+{% endif %}
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3100/api/health > /dev/null"]
       interval: 30s
