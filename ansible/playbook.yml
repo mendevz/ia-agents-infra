@@ -90,3 +90,99 @@
         host: 127.0.0.1
         port: 3000
         timeout: 180
+
+- name: Prepare the server for the course
+  hosts: all
+  vars:
+    # Passed at run time (-e and environment), never stored in the repo.
+    panel_domain: ""
+    letsencrypt_email: ""
+    dokploy_api_key: "{{ lookup('env', 'DOKPLOY_API_KEY') }}"
+    panel_ready: "{{ [panel_domain, letsencrypt_email, dokploy_api_key] | select | list | length == 3 }}"
+    panel_api: http://127.0.0.1:3000/api
+
+  tasks:
+    # shortcut: 999 is the postgres user of the Debian-based image; confirm when Postgres is pinned.
+    - name: Create the Paperclip directories with the owners the images expect
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: /opt/paperclip, owner: 0, mode: "0755" }
+        - { path: /opt/paperclip/home, owner: 1000, mode: "0755" }
+        - { path: /opt/paperclip/db, owner: 999, mode: "0700" }
+
+    - name: Create the folder for generated secrets
+      ansible.builtin.file:
+        path: /root/course-secrets
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Explain how to publish the panel
+      ansible.builtin.debug:
+        msg: >-
+          Panel domain skipped. Pass -e panel_domain=... -e letsencrypt_email=...
+          and export DOKPLOY_API_KEY to publish Dokploy over HTTPS.
+      when: not panel_ready | bool
+
+    - name: Publish the Dokploy panel over HTTPS
+      when: panel_ready | bool
+      no_log: true # the API key travels in a header
+      block:
+        - name: Read the current panel settings
+          ansible.builtin.uri:
+            url: "{{ panel_api }}/settings.getWebServerSettings"
+            headers:
+              x-api-key: "{{ dokploy_api_key }}"
+            return_content: true
+          register: panel_settings
+          changed_when: false
+
+        # Traefik reads this static file only at start, so it is set before the domain.
+        - name: Register Let's Encrypt with the owner's email
+          ansible.builtin.replace:
+            path: /etc/dokploy/traefik/traefik.yml
+            regexp: '^(\s+)email: .*$'
+            replace: '\1email: {{ letsencrypt_email }}'
+          notify: Restart Traefik
+
+        - name: Apply the Traefik restart now
+          ansible.builtin.meta: flush_handlers
+
+        # shortcut: if the response shape differs, this just re-applies the same values.
+        - name: Assign the domain and certificate to the panel
+          ansible.builtin.uri:
+            url: "{{ panel_api }}/settings.assignDomainServer"
+            method: POST
+            headers:
+              x-api-key: "{{ dokploy_api_key }}"
+            body_format: json
+            body:
+              host: "{{ panel_domain }}"
+              certificateType: letsencrypt
+              letsEncryptEmail: "{{ letsencrypt_email }}"
+              https: true
+          when: >-
+            (panel_settings.json | default({})).host | default('') != panel_domain or
+            (panel_settings.json | default({})).certificateType | default('') != 'letsencrypt' or
+            not ((panel_settings.json | default({})).https | default(false))
+
+        - name: Wait for the panel to answer over HTTPS with a valid certificate
+          ansible.builtin.uri:
+            url: "https://{{ panel_domain }}"
+            follow_redirects: none
+            status_code: [200, 301, 302, 303, 307, 308]
+          register: panel_https
+          until: panel_https.status is defined and panel_https.status != -1
+          retries: 12
+          delay: 10
+          changed_when: false
+
+  handlers:
+    - name: Restart Traefik
+      ansible.builtin.command: docker restart dokploy-traefik
