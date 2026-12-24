@@ -100,6 +100,10 @@
     dokploy_api_key: "{{ lookup('env', 'DOKPLOY_API_KEY') }}"
     panel_ready: "{{ [panel_domain, letsencrypt_email, dokploy_api_key] | select | list | length == 3 }}"
     panel_api: http://127.0.0.1:3000/api
+    # SHA-512 of the linux-x64 tarball from the .NET 10 release metadata; update both together.
+    dotnet_sdk_version: "10.0.405"
+    dotnet_sdk_sha512: "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5"
+    dotnet_dir: /opt/paperclip/home/dotnet
 
   tasks:
     # 1000 is the "node" user of the Paperclip image; 70 is "postgres" in postgres:17-alpine.
@@ -114,6 +118,33 @@
         - { path: /opt/paperclip, owner: 0, mode: "0755" }
         - { path: /opt/paperclip/home, owner: 1000, mode: "0755" }
         - { path: /opt/paperclip/db, owner: 70, mode: "0700" }
+
+    # The SDK lives in Paperclip's home (mounted at /paperclip in the container), so agents can run
+    # "dotnet build" and "dotnet test", and it survives redeploys and image upgrades.
+    - name: Create the folder for the .NET SDK
+      ansible.builtin.file:
+        path: "{{ dotnet_dir }}"
+        state: directory
+        owner: 1000
+        group: 1000
+        mode: "0755"
+
+    - name: Download the pinned .NET SDK
+      ansible.builtin.get_url:
+        url: "https://builds.dotnet.microsoft.com/dotnet/Sdk/{{ dotnet_sdk_version }}/dotnet-sdk-{{ dotnet_sdk_version }}-linux-x64.tar.gz"
+        dest: "/root/dotnet-sdk-{{ dotnet_sdk_version }}-linux-x64.tar.gz"
+        checksum: "sha512:{{ dotnet_sdk_sha512 }}"
+        mode: "0600"
+
+    # An older SDK stays next to the new one; "dotnet" picks the newest.
+    - name: Unpack the .NET SDK into Paperclip's home
+      ansible.builtin.unarchive:
+        src: "/root/dotnet-sdk-{{ dotnet_sdk_version }}-linux-x64.tar.gz"
+        dest: "{{ dotnet_dir }}"
+        remote_src: true
+        owner: 1000
+        group: 1000
+        creates: "{{ dotnet_dir }}/sdk/{{ dotnet_sdk_version }}"
 
     - name: Create the folder for generated secrets
       ansible.builtin.file:
