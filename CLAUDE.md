@@ -9,7 +9,8 @@ Servidor base para un curso de desarrollo con agentes IA. Terraform lo crea en H
 | Servidor, firewall y llave SSH (Terraform) | Claves de proveedores de IA, GitHub y credenciales personales |
 | Docker y Dokploy (Ansible) | Tareas con agentes y todo lo que se enseñe en el curso |
 | Paperclip y su PostgreSQL, desplegados desde Dokploy (Ansible) | El proyecto del curso |
-| Backup diario de la base y del home de Paperclip (Ansible) | El .NET SDK: lo instala el curso en la lección 7.1 |
+| El .NET SDK 10 en el home de Paperclip (Ansible), para que los agentes compilen y prueben | El proyecto .NET que se compila con el SDK |
+| Backup diario de la base y del home de Paperclip (Ansible) | |
 | Documentación y runbooks de lo anterior | |
 
 El estado final que se busca es el del prompt de la lección 1.1 del curso, que se usa como especificación y lista de comprobaciones.

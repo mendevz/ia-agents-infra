@@ -33,6 +33,14 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       PAPERCLIP_AGENT_JWT_SECRET: ${PAPERCLIP_AGENT_JWT_SECRET}
       PAPERCLIP_TOOL_ACTION_SIGNING_SECRET: ${PAPERCLIP_TOOL_ACTION_SIGNING_SECRET}
+      # .NET SDK installed by Ansible in the home volume. PATH repeats the image's own value
+      # (checked in the image config) with the SDK first.
+      DOTNET_ROOT: /paperclip/dotnet
+      PATH: /paperclip/dotnet:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_NOLOGO: "1"
+      # The image has no ICU libraries; without this dotnet aborts at start.
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
 {% if paperclip_domain | length > 0 %}
       PAPERCLIP_DEPLOYMENT_EXPOSURE: public
       PAPERCLIP_PUBLIC_URL: https://{{ paperclip_domain }}

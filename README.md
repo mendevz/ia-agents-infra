@@ -10,6 +10,7 @@ Servidor base para un curso de desarrollo con agentes IA: Terraform crea el serv
 | Docker y Compose | Ansible | [ansible/playbook.yml](ansible/playbook.yml) |
 | Dokploy (con Traefik y su PostgreSQL), con el panel en HTTPS | Ansible | [ansible/playbook.yml](ansible/playbook.yml) |
 | Paperclip y su PostgreSQL, desplegados desde Dokploy | Ansible, con la API de Dokploy | [ansible/templates/paperclip-compose.yml.j2](ansible/templates/paperclip-compose.yml.j2) |
+| .NET SDK 10 dentro del home de Paperclip, visible en el contenedor | Ansible y Compose | [ansible/playbook.yml](ansible/playbook.yml) |
 | Backup diario de la base y del home de Paperclip | Ansible y cron | [ansible/files/paperclip-backup.sh](ansible/files/paperclip-backup.sh) |
 
 ## Versiones
@@ -24,6 +25,7 @@ Servidor base para un curso de desarrollo con agentes IA: Terraform crea el serv
 | Dokploy | v0.31.13 | `dokploy_version` y checksum en el playbook |
 | Traefik y PostgreSQL de Dokploy | v3.8.0 y 16 | Los trae el instalador de esa versión de Dokploy |
 | Paperclip | 2026.1221.0 | Tag y digest en la plantilla del Compose |
+| .NET SDK | 10.0.405 | `dotnet_sdk_version` y checksum SHA-512 en el playbook |
 | PostgreSQL de Paperclip | 17 (alpine) | Tag y digest en la plantilla del Compose |
 
 ## Puertos
@@ -58,7 +60,6 @@ Ningún secreto está en el repo.
 
 ## Qué queda para el curso
 
-- El .NET SDK dentro del contenedor de Paperclip: el curso lo instala en la lección 7.1.
 - Las claves de proveedores de IA, la conexión con GitHub, las suscripciones personales y las tareas con agentes.
 
 ## Limitaciones conocidas

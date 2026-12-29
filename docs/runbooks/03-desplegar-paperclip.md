@@ -8,7 +8,7 @@ Requisito: [02-configurar-servidor](02-configurar-servidor.md), con la clave de 
 |---|---|
 | Proyecto y Compose en Dokploy | `ai-learning-course` y `paperclip` |
 | Imágenes | Fijadas por digest en la plantilla |
-| Carpetas del servidor | `/opt/paperclip/home` y `/opt/paperclip/db` |
+| Carpetas del servidor | `/opt/paperclip/home` (con el SDK de .NET en `dotnet/`) y `/opt/paperclip/db` |
 | Secretos | `/root/course-secrets/paperclip.env` (carpeta 700, archivo 600) |
 
 ## Pasos
@@ -56,6 +56,18 @@ Requisito: [02-configurar-servidor](02-configurar-servidor.md), con la clave de 
 
 7. Abre `https://<dominio-de-paperclip>` e inicia sesión como dueño. Hay que entrar de nuevo, porque la sesión del túnel era de `localhost`.
 
+## .NET SDK para los agentes
+
+El playbook descarga el SDK fijado (`dotnet_sdk_version`, con su SHA-512) en `/opt/paperclip/home/dotnet`, que el contenedor ve como `/paperclip/dotnet`, y la plantilla del Compose añade `DOTNET_ROOT` y `PATH`. Las variables llegan al contenedor en el siguiente despliegue: si Paperclip ya estaba publicado, repite el paso 6 y Dokploy lo redespliega.
+
+Comprueba el SDK dentro del contenedor, con el mismo usuario que ejecuta a los agentes:
+
+```bash
+ssh ia-agents 'id=$(docker ps -q --filter label=com.docker.compose.service=paperclip); docker exec -u node "$id" dotnet --version'
+```
+
+Debe imprimir `10.0.405`. Para actualizar, cambia la versión y el checksum juntos en el playbook y repite el paso 6.
+
 ## Si algo falla
 
 Las tareas con la clave o los secretos usan `no_log`, así que el error sale recortado. Anota el nombre de la tarea y revisa `ssh ia-agents "docker service logs dokploy --tail 50"` y los logs de Traefik con `ssh ia-agents "docker logs dokploy-traefik --tail 50"`.
@@ -69,4 +81,5 @@ Las tareas con la clave o los secretos usan `no_log`, así que el error sale rec
 - [ ] Una solicitud de alta nueva se rechaza con `EMAIL_PASSWORD_SIGN_UP_DISABLED`.
 - [ ] Desde fuera, los puertos 3100 y 5432 no responden.
 - [ ] Dentro del contenedor, `getaddrinfo` de Python y `dns.resolve4` de Node devuelven la IP pública del servidor.
+- [ ] `dotnet --version` dentro del contenedor, como usuario `node`, imprime `10.0.405`.
 - [ ] Tras reiniciar Paperclip y su base, y tras reiniciar el servidor, todo vuelve a `healthy` y tu cuenta sigue.
